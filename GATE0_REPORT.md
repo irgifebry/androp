@@ -134,12 +134,15 @@ is a new design decision, not a Gate 0 retry.
 
 ## License notes
 
-This repository has no `LICENSE` file. The probe code uses only
-platform APIs (Android SDK, Flutter) plus the declared pub
-dependencies in `pubspec.yaml` (`material_ui`, `cupertino_icons`)
-under their own licenses. The AirDrop-like responder/client probe
-is an original reimplementation against the observed wire protocol;
-no Apple proprietary code was copied.
+This repository is MIT-licensed (see `LICENSE`). The probe code
+uses platform APIs (Android SDK, Flutter), the declared pub
+dependencies in `pubspec.yaml` (`material_ui`, `cupertino_icons`),
+and the BouncyCastle Gradle dependencies declared in
+`android/app/build.gradle.kts`
+(`org.bouncycastle:bcprov-jdk18on`, `org.bouncycastle:bcpkix-jdk18on`),
+each under their own licenses. The AirDrop-like responder/client
+probe is an original reimplementation against the observed wire
+protocol; no Apple proprietary code was copied.
 
 ## Verification
 

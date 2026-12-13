@@ -214,9 +214,10 @@ flutter build apk --debug
 ## License
 
 This project is licensed under the MIT License — see
-[LICENSE](LICENSE). The Gate 0 report's license notes predate
-that file. Declared dependencies in `pubspec.yaml` remain under
-their own licenses. No third-party OpenDrop code was copied: the
+[LICENSE](LICENSE). Declared dependencies in `pubspec.yaml` and
+the BouncyCastle Gradle dependencies in
+`android/app/build.gradle.kts` remain under their own licenses.
+No third-party OpenDrop code was copied: the
 AirDrop-like responder/client probe is an original
 reimplementation against the observed wire protocol, and no Apple
 proprietary code was copied.
