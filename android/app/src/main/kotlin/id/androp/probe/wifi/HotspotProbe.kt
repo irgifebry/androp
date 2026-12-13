@@ -17,9 +17,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * Local-only hotspot probe (`WifiManager.startLocalOnlyHotspot`).
  *
  * [start] emits `HOTSPOT_STARTED` with the fields `ssid`,
- * `passphrase`, `gatewayIp`, and `interfaces`, and invokes
- * [start]'s `onStarted`
- * callback with the same map. `gatewayIp` is the IPv4 address of the
+ * `gatewayIp`, and `interfaces` — never the passphrase, so the
+ * persisted probe log cannot leak the live hotspot credential.
+ * The passphrase travels only in the map handed to [start]'s
+ * `onStarted` callback (transient, in-memory operator delivery).
+ * `gatewayIp` is the IPv4 address of the
  * hotspot interface (derived in the `onStarted` reservation callback
  * from the interface addresses) so a later responder can bind to it.
  * Unavailable API/permission is a safe no-op emitting
@@ -84,7 +86,9 @@ class HotspotProbe(
                     this@HotspotProbe.reservation = reservation
                     starting = false
                     val fields = startedFields(reservation)
-                    log.event("HOTSPOT_STARTED", fields)
+                    // The passphrase stays out of the persisted log;
+                    // only the transient callback map carries it.
+                    log.event("HOTSPOT_STARTED", fields - "passphrase")
                     try {
                         onStarted(fields)
                     } catch (e: Exception) {

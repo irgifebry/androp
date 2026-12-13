@@ -91,6 +91,13 @@ never committed.
       hotspot, verify `ping` reaches the gateway IP. If the ping
       fails, the attempt does not count as a responder attempt.
       `Stop Responder` / `Stop local-only hotspot` when done.
+      The ephemeral hotspot passphrase is never written to the
+      persisted probe log: `HOTSPOT_STARTED` carries only `ssid`,
+      `gatewayIp`, and `interfaces`. The passphrase is delivered
+      transiently to the operator UI as an unpersisted
+      `HOTSPOT_PASSPHRASE` event (in-memory only) — read it from
+      the on-screen event list at session time to join the Mac,
+      and never copy it into any file that could be committed.
    5. Client discovery: `Probe Discovered AirDrop` (mDNS-resolve
       `_airdrop._tcp`, TLS connect, `GET /Info`).
 

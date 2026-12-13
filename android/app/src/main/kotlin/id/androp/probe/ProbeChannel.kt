@@ -134,7 +134,25 @@ class ProbeChannel(
                             // HOTSPOT_STARTED (ssid, gatewayIp, interfaces)
                             // is emitted via ProbeLog when the reservation
                             // arrives; Dart reads gatewayIp from that event.
-                            hotspotProbe.start { }
+                            // The passphrase is never logged: it reaches
+                            // the operator UI only as a transient,
+                            // unpersisted HOTSPOT_PASSPHRASE event sent
+                            // straight to the event sink.
+                            hotspotProbe.start { fields ->
+                                val passphrase = fields["passphrase"].orEmpty()
+                                if (passphrase.isNotEmpty()) {
+                                    activity.runOnUiThread {
+                                        eventSink?.success(
+                                            mapOf(
+                                                "name" to "HOTSPOT_PASSPHRASE",
+                                                "fields" to mapOf(
+                                                    "passphrase" to passphrase,
+                                                ),
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
                             result.success(null)
                         } catch (e: Exception) {
                             result.error(
