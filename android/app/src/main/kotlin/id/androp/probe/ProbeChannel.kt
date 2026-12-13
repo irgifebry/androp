@@ -82,7 +82,7 @@ class ProbeChannel(
     }
 
     companion object {
-        const val METHODS_CHANNEL = "id.androp.probe/methods"
+        const val METHODS_CHANNEL = "id.androp.probe/platform"
         const val EVENTS_CHANNEL = "id.androp.probe/events"
         private const val REQUEST_PERMISSIONS_CODE = 1
     }

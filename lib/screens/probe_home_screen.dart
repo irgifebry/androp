@@ -20,16 +20,23 @@ class ProbeHomeScreen extends StatefulWidget {
 
 class _ProbeHomeScreenState extends State<ProbeHomeScreen> {
   DeviceInventory? _inventory;
+  String? _error;
   final List<ProbeEvent> _events = [];
   StreamSubscription<ProbeEvent>? _subscription;
 
   @override
   void initState() {
     super.initState();
-    _subscription = widget.bridge.events().listen((event) {
-      if (!mounted) return;
-      setState(() => _events.add(event));
-    });
+    _subscription = widget.bridge.events().listen(
+      (event) {
+        if (!mounted) return;
+        setState(() => _events.add(event));
+      },
+      onError: (Object error) {
+        if (!mounted) return;
+        setState(() => _error = 'Event stream error: $error');
+      },
+    );
   }
 
   @override
@@ -38,10 +45,29 @@ class _ProbeHomeScreenState extends State<ProbeHomeScreen> {
     super.dispose();
   }
 
+  Future<void> _requestPermissions() async {
+    try {
+      await widget.bridge.requestRuntimePermissions();
+    } catch (error) {
+      if (!mounted) return;
+      setState(
+        () => _error = 'Request permissions failed: $error',
+      );
+    }
+  }
+
   Future<void> _collectInventory() async {
-    final inventory = await widget.bridge.inventory();
-    if (!mounted) return;
-    setState(() => _inventory = inventory);
+    try {
+      final inventory = await widget.bridge.inventory();
+      if (!mounted) return;
+      setState(() {
+        _inventory = inventory;
+        _error = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Collect inventory failed: $error');
+    }
   }
 
   @override
@@ -54,7 +80,7 @@ class _ProbeHomeScreenState extends State<ProbeHomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ElevatedButton(
-              onPressed: () => widget.bridge.requestRuntimePermissions(),
+              onPressed: _requestPermissions,
               child: const Text('Request permissions'),
             ),
             const SizedBox(height: 8),
@@ -63,6 +89,14 @@ class _ProbeHomeScreenState extends State<ProbeHomeScreen> {
               child: const Text('Collect inventory'),
             ),
             const SizedBox(height: 16),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  _error!,
+                  style: const TextStyle(color: Colors.red),
+                ),
+              ),
             if (_inventory != null) _InventoryView(inventory: _inventory!),
             const SizedBox(height: 16),
             const Text(

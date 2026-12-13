@@ -47,7 +47,7 @@ abstract class ProbeBridge {
 /// [ProbeBridge] backed by platform channels.
 class MethodChannelProbeBridge implements ProbeBridge {
   static const MethodChannel _methods =
-      MethodChannel('id.androp.probe/methods');
+      MethodChannel('id.androp.probe/platform');
   static const EventChannel _events = EventChannel('id.androp.probe/events');
 
   @override

@@ -9,6 +9,7 @@ import 'package:androp_probe/screens/probe_home_screen.dart';
 
 class FakeProbeBridge implements ProbeBridge {
   int inventoryCalls = 0;
+  bool throwOnInventory = false;
 
   static const _inventory = DeviceInventory(
     model: 'AndroidTestDevice',
@@ -24,6 +25,9 @@ class FakeProbeBridge implements ProbeBridge {
   @override
   Future<DeviceInventory> inventory() async {
     inventoryCalls++;
+    if (throwOnInventory) {
+      throw Exception('native inventory unavailable');
+    }
     return _inventory;
   }
 
@@ -86,5 +90,23 @@ void main() {
 
     expect(bridge.inventoryCalls, 1);
     expect(find.textContaining('AndroidTestDevice'), findsWidgets);
+  });
+
+  testWidgets('Inventory error from bridge is shown in the UI',
+      (WidgetTester tester) async {
+    final bridge = FakeProbeBridge()..throwOnInventory = true;
+    await tester.pumpWidget(
+      MaterialApp(home: ProbeHomeScreen(bridge: bridge)),
+    );
+
+    await tester.tap(find.text('Collect inventory'));
+    await tester.pumpAndSettle();
+
+    expect(bridge.inventoryCalls, 1);
+    expect(
+      find.textContaining('native inventory unavailable'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('AndroidTestDevice'), findsNothing);
   });
 }
