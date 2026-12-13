@@ -167,9 +167,17 @@ class HotspotProbe(
         reservation: WifiManager.LocalOnlyHotspotReservation,
     ): Map<String, String> {
         val ssid = try {
-            reservation.softApConfiguration?.ssid
-                ?: reservation.wifiConfiguration?.SSID
-                ?: ""
+            // getSoftApConfiguration() is API 30+; calling it on API 29
+            // (minSdk) would throw NoSuchMethodError, which catch
+            // (Exception) cannot handle. Fall back to the legacy
+            // WifiConfiguration SSID (surrounding quotes trimmed) below 30.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                reservation.softApConfiguration?.ssid
+                    ?: reservation.wifiConfiguration?.SSID?.trim('"')
+                    ?: ""
+            } else {
+                reservation.wifiConfiguration?.SSID?.trim('"') ?: ""
+            }
         } catch (e: Exception) {
             ""
         }
