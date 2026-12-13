@@ -15,6 +15,12 @@ class FakeProbeBridge implements ProbeBridge {
   int bleAdvertiseStartCalls = 0;
   int bleAdvertiseStopCalls = 0;
   Uint8List? lastAdvertisePayload;
+  int p2pDiscoverCalls = 0;
+  int awarePublishCalls = 0;
+  int awareSubscribeCalls = 0;
+  int wifiStopAllCalls = 0;
+  int hotspotStartCalls = 0;
+  int hotspotStopCalls = 0;
 
   static const _inventory = DeviceInventory(
     model: 'AndroidTestDevice',
@@ -64,22 +70,34 @@ class FakeProbeBridge implements ProbeBridge {
   }
 
   @override
-  Future<void> p2pDiscover() async {}
+  Future<void> p2pDiscover() async {
+    p2pDiscoverCalls++;
+  }
 
   @override
-  Future<void> awarePublish() async {}
+  Future<void> awarePublish() async {
+    awarePublishCalls++;
+  }
 
   @override
-  Future<void> awareSubscribe() async {}
+  Future<void> awareSubscribe() async {
+    awareSubscribeCalls++;
+  }
 
   @override
-  Future<void> wifiStopAll() async {}
+  Future<void> wifiStopAll() async {
+    wifiStopAllCalls++;
+  }
 
   @override
-  Future<void> hotspotStart() async {}
+  Future<void> hotspotStart() async {
+    hotspotStartCalls++;
+  }
 
   @override
-  Future<void> hotspotStop() async {}
+  Future<void> hotspotStop() async {
+    hotspotStopCalls++;
+  }
 
   @override
   Future<void> responderStart(String bindIp, int port) async {}
@@ -173,5 +191,35 @@ void main() {
     expect(payload, isNotNull);
     expect(payload!.length, 22);
     expect(payload.sublist(0, 4), [0x4C, 0x00, 0x05, 0x12]);
+  });
+
+  testWidgets('Wi-Fi buttons call their bridge methods',
+      (WidgetTester tester) async {
+    _usePhoneSize(tester);
+    final bridge = FakeProbeBridge();
+    await tester.pumpWidget(
+      MaterialApp(home: ProbeHomeScreen(bridge: bridge)),
+    );
+
+    for (final label in [
+      'Discover Wi-Fi Direct peers',
+      'Publish Wi-Fi Aware service',
+      'Subscribe to Wi-Fi Aware service',
+      'Stop Wi-Fi paths',
+      'Start local-only hotspot',
+      'Stop local-only hotspot',
+    ]) {
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    expect(bridge.p2pDiscoverCalls, 1);
+    expect(bridge.awarePublishCalls, 1);
+    expect(bridge.awareSubscribeCalls, 1);
+    expect(bridge.wifiStopAllCalls, 1);
+    expect(bridge.hotspotStartCalls, 1);
+    expect(bridge.hotspotStopCalls, 1);
   });
 }

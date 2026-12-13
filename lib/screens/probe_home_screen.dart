@@ -96,6 +96,60 @@ class _ProbeHomeScreenState extends State<ProbeHomeScreen> {
     }
   }
 
+  Future<void> _discoverP2p() async {
+    try {
+      await widget.bridge.p2pDiscover();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Discover Wi-Fi Direct peers failed: $error');
+    }
+  }
+
+  Future<void> _publishAware() async {
+    try {
+      await widget.bridge.awarePublish();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Publish Wi-Fi Aware service failed: $error');
+    }
+  }
+
+  Future<void> _subscribeAware() async {
+    try {
+      await widget.bridge.awareSubscribe();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Subscribe to Wi-Fi Aware failed: $error');
+    }
+  }
+
+  Future<void> _stopWifiPaths() async {
+    try {
+      await widget.bridge.wifiStopAll();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Stop Wi-Fi paths failed: $error');
+    }
+  }
+
+  Future<void> _startHotspot() async {
+    try {
+      await widget.bridge.hotspotStart();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Start local-only hotspot failed: $error');
+    }
+  }
+
+  Future<void> _stopHotspot() async {
+    try {
+      await widget.bridge.hotspotStop();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Stop local-only hotspot failed: $error');
+    }
+  }
+
   Future<void> _collectInventory() async {
     try {
       final inventory = await widget.bridge.inventory();
@@ -119,45 +173,88 @@ class _ProbeHomeScreenState extends State<ProbeHomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ElevatedButton(
-              onPressed: _requestPermissions,
-              child: const Text('Request permissions'),
-            ),
-            const SizedBox(height: 8),
-            ElevatedButton(
-              onPressed: _collectInventory,
-              child: const Text('Collect inventory'),
-            ),
-            const SizedBox(height: 8),
-            ElevatedButton(
-              onPressed: _startBleScan,
-              child: const Text('Start BLE scan'),
-            ),
-            const SizedBox(height: 8),
-            ElevatedButton(
-              onPressed: _stopBleScan,
-              child: const Text('Stop BLE scan'),
-            ),
-            const SizedBox(height: 8),
-            ElevatedButton(
-              onPressed: _startBleAdvertise,
-              child: const Text('Start BLE advertise'),
-            ),
-            const SizedBox(height: 8),
-            ElevatedButton(
-              onPressed: _stopBleAdvertise,
-              child: const Text('Stop BLE advertise'),
-            ),
-            const SizedBox(height: 16),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  _error!,
-                  style: const TextStyle(color: Colors.red),
+            // Controls scroll so every probe button stays reachable on
+            // short screens; the events list keeps its own region below.
+            Expanded(
+              flex: 2,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ElevatedButton(
+                      onPressed: _requestPermissions,
+                      child: const Text('Request permissions'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _collectInventory,
+                      child: const Text('Collect inventory'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _startBleScan,
+                      child: const Text('Start BLE scan'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _stopBleScan,
+                      child: const Text('Stop BLE scan'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _startBleAdvertise,
+                      child: const Text('Start BLE advertise'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _stopBleAdvertise,
+                      child: const Text('Stop BLE advertise'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _discoverP2p,
+                      child: const Text('Discover Wi-Fi Direct peers'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _publishAware,
+                      child: const Text('Publish Wi-Fi Aware service'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _subscribeAware,
+                      child: const Text('Subscribe to Wi-Fi Aware service'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _stopWifiPaths,
+                      child: const Text('Stop Wi-Fi paths'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _startHotspot,
+                      child: const Text('Start local-only hotspot'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _stopHotspot,
+                      child: const Text('Stop local-only hotspot'),
+                    ),
+                    const SizedBox(height: 16),
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          _error!,
+                          style: const TextStyle(color: Colors.red),
+                        ),
+                      ),
+                    if (_inventory != null)
+                      _InventoryView(inventory: _inventory!),
+                  ],
                 ),
               ),
-            if (_inventory != null) _InventoryView(inventory: _inventory!),
+            ),
             const SizedBox(height: 16),
             const Text(
               'Events',
