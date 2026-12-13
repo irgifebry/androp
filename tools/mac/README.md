@@ -183,4 +183,6 @@ pass:
 bash -n tools/mac/positive-control.sh tools/mac/capture-session.sh
 flutter test
 (cd android && ./gradlew :app:testDebugUnitTest)
+flutter analyze
+flutter build apk --debug
 ```

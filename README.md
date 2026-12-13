@@ -69,7 +69,9 @@ to any path verdict in the report.
 
 ## Prerequisites
 
-- Flutter and Temurin JDK 17 installed. Run Flutter commands with:
+- Flutter 3.50.1 (the tested version) and Temurin JDK 17 installed;
+  dependencies resolve reproducibly from the committed
+  `pubspec.lock`. Run Flutter commands with:
 
   ```bash
   export JAVA_HOME=$(/usr/libexec/java_home -v 17)
@@ -196,6 +198,7 @@ GATE0_REPORT.md         Final Gate 0 session report and verdicts
 README.md               This file
 LICENSE                 MIT license
 pubspec.yaml            Flutter project and dependency declaration
+pubspec.lock            Pinned dependency resolution
 ```
 
 ## Verification
