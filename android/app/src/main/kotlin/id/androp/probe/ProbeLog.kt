@@ -1,6 +1,8 @@
 package id.androp.probe
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
@@ -10,7 +12,10 @@ import java.io.File
  *
  * Each event is written as a JSON line to logcat (tag [TAG]) and appended to
  * `cache/probe-log.jsonl`, then forwarded to the Flutter event channel via
- * [emit] so the UI can show the same events live.
+ * [emit] so the UI can show the same events live. The file write stays on the
+ * caller thread; the emit is posted to the main thread because the Flutter
+ * `EventSink` must be called there, while probe callbacks (for example BLE
+ * scan/advertise callbacks) arrive on binder threads.
  */
 class ProbeLog(
     context: Context,
@@ -18,6 +23,7 @@ class ProbeLog(
 ) {
     private val logFile: File = File(context.cacheDir, "probe-log.jsonl")
     private val lock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun event(name: String, fields: Map<String, String> = emptyMap()) {
         val record = JSONObject()
@@ -34,7 +40,7 @@ class ProbeLog(
                 Log.e(TAG, "Failed to append to probe log file", e)
             }
         }
-        emit(name, fields)
+        mainHandler.post { emit(name, fields) }
     }
 
     fun exportFile(): File = logFile

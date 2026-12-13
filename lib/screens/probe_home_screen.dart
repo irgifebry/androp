@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../ble/ble_payloads.dart';
 import '../inventory/device_inventory.dart';
 import '../platform/probe_bridge.dart';
 
@@ -56,6 +57,45 @@ class _ProbeHomeScreenState extends State<ProbeHomeScreen> {
     }
   }
 
+  Future<void> _startBleScan() async {
+    try {
+      await widget.bridge.bleScanStart();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Start BLE scan failed: $error');
+    }
+  }
+
+  Future<void> _stopBleScan() async {
+    try {
+      await widget.bridge.bleScanStop();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Stop BLE scan failed: $error');
+    }
+  }
+
+  Future<void> _startBleAdvertise() async {
+    try {
+      // Zero contact hashes: receivers in "Everyone" mode wake regardless
+      // of the hashes.
+      final payload = buildAirDropLike(const [0x00, 0x00], 0x00);
+      await widget.bridge.bleAdvertiseStart(payload);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Start BLE advertise failed: $error');
+    }
+  }
+
+  Future<void> _stopBleAdvertise() async {
+    try {
+      await widget.bridge.bleAdvertiseStop();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Stop BLE advertise failed: $error');
+    }
+  }
+
   Future<void> _collectInventory() async {
     try {
       final inventory = await widget.bridge.inventory();
@@ -87,6 +127,26 @@ class _ProbeHomeScreenState extends State<ProbeHomeScreen> {
             ElevatedButton(
               onPressed: _collectInventory,
               child: const Text('Collect inventory'),
+            ),
+            const SizedBox(height: 8),
+            ElevatedButton(
+              onPressed: _startBleScan,
+              child: const Text('Start BLE scan'),
+            ),
+            const SizedBox(height: 8),
+            ElevatedButton(
+              onPressed: _stopBleScan,
+              child: const Text('Stop BLE scan'),
+            ),
+            const SizedBox(height: 8),
+            ElevatedButton(
+              onPressed: _startBleAdvertise,
+              child: const Text('Start BLE advertise'),
+            ),
+            const SizedBox(height: 8),
+            ElevatedButton(
+              onPressed: _stopBleAdvertise,
+              child: const Text('Stop BLE advertise'),
             ),
             const SizedBox(height: 16),
             if (_error != null)

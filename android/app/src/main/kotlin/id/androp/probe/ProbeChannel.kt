@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.os.Build
 import androidx.core.app.ActivityCompat
+import id.androp.probe.ble.BleProbe
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
@@ -11,9 +12,10 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * Registers the probe method/event channels with the Flutter engine.
  *
- * Only `inventory` and `requestRuntimePermissions` are implemented here.
- * Methods owned by later probe phases reply `notImplemented` explicitly
- * (never crash, never fake success) until their phase replaces them.
+ * `inventory`, `requestRuntimePermissions`, and the BLE scan/advertise
+ * methods are implemented here. Methods owned by later probe phases reply
+ * `notImplemented` explicitly (never crash, never fake success) until their
+ * phase replaces them.
  */
 class ProbeChannel(
     private val activity: Activity,
@@ -26,6 +28,8 @@ class ProbeChannel(
         eventSink?.success(mapOf("name" to name, "fields" to fields))
     }
 
+    private val bleProbe: BleProbe by lazy { BleProbe(activity, log) }
+
     fun register() {
         MethodChannel(engine.dartExecutor.binaryMessenger, METHODS_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -37,12 +41,35 @@ class ProbeChannel(
                         requestRuntimePermissions()
                         result.success(null)
                     }
+                    "bleScanStart" -> {
+                        bleProbe.startScan()
+                        result.success(null)
+                    }
+                    "bleScanStop" -> {
+                        bleProbe.stopScan()
+                        result.success(null)
+                    }
+                    "bleAdvertiseStart" -> {
+                        val payload = call.arguments as? ByteArray
+                        if (payload == null) {
+                            result.error(
+                                "BAD_PAYLOAD",
+                                "bleAdvertiseStart expects a ByteArray payload",
+                                null,
+                            )
+                        } else {
+                            bleProbe.startAdvertise(payload)
+                            result.success(null)
+                        }
+                    }
+                    "bleAdvertiseStop" -> {
+                        bleProbe.stopAdvertise()
+                        result.success(null)
+                    }
                     // Implemented by later probe phases:
-                    // bleScanStart, bleScanStop, bleAdvertiseStart,
-                    // bleAdvertiseStop, p2pDiscover, awarePublish,
-                    // awareSubscribe, wifiStopAll, hotspotStart,
-                    // hotspotStop, responderStart, responderStop,
-                    // clientProbeInfo.
+                    // p2pDiscover, awarePublish, awareSubscribe,
+                    // wifiStopAll, hotspotStart, hotspotStop,
+                    // responderStart, responderStop, clientProbeInfo.
                     else -> result.notImplemented()
                 }
             }
