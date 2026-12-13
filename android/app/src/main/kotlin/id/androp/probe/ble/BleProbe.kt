@@ -11,6 +11,7 @@ import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import id.androp.probe.ProbeLog
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * BLE probe: scans for Apple advertisements and advertises a Dart-built
@@ -24,7 +25,13 @@ import id.androp.probe.ProbeLog
  * [AdvertiseData.Builder.addManufacturerData].
  *
  * Callbacks arrive on binder threads; [ProbeLog] marshals its event-channel
- * emit to the main thread.
+ * emit to the main thread. All callback-mutated state is `@Volatile` and is
+ * assigned *before* `startScan`/`startAdvertising` is invoked, so a callback
+ * can never observe uninitialized state. Each start/stop/failure transition
+ * bumps a generation counter; callbacks capture their registration
+ * generation and ignore themselves when it no longer matches, so a
+ * stop-before-success (or a restart) cannot log a stale `STARTED`/`FAILED`
+ * after the current session has moved on.
  */
 class BleProbe(
     context: Context,
@@ -33,52 +40,73 @@ class BleProbe(
     private val bluetoothManager =
         context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
 
-    private var scanner: BluetoothLeScanner? = null
-    private var advertiser: BluetoothLeAdvertiser? = null
-    private var scanning = false
-    private var advertising = false
-    private var advertisePayloadHex: String? = null
+    @Volatile private var scanner: BluetoothLeScanner? = null
+    @Volatile private var advertiser: BluetoothLeAdvertiser? = null
+    @Volatile private var scanning = false
+    @Volatile private var advertising = false
+    @Volatile private var advertisePayloadHex: String? = null
+    @Volatile private var scanCallback: ScanCallback? = null
+    @Volatile private var advertiseCallback: AdvertiseCallback? = null
 
-    private val scanCallback = object : ScanCallback() {
-        override fun onScanResult(callbackType: Int, result: ScanResult) {
-            val data = result.scanRecord
-                ?.getManufacturerSpecificData(APPLE_COMPANY_ID)
-                ?: return
-            log.event(
-                "BLE_APPLE_SEEN",
-                mapOf(
-                    "address" to result.device.address,
-                    "rssi" to result.rssi.toString(),
-                    "hex" to data.toHex(),
-                ),
-            )
+    // Bumped on every start/stop/failure transition (atomically, since
+    // callbacks run on binder threads). Callbacks capture the generation
+    // they were registered with and ignore themselves when it is stale.
+    private val scanGeneration = AtomicInteger(0)
+    private val advertiseGeneration = AtomicInteger(0)
+
+    private fun newScanCallback(generation: Int): ScanCallback =
+        object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                if (generation != scanGeneration.get()) return
+                val data = result.scanRecord
+                    ?.getManufacturerSpecificData(APPLE_COMPANY_ID)
+                    ?: return
+                log.event(
+                    "BLE_APPLE_SEEN",
+                    mapOf(
+                        "address" to result.device.address,
+                        "rssi" to result.rssi.toString(),
+                        "hex" to data.toHex(),
+                    ),
+                )
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                if (generation != scanGeneration.get()) return
+                scanning = false
+                scanner = null
+                scanCallback = null
+                scanGeneration.incrementAndGet()
+                log.event(
+                    "BLE_SCAN_FAILED",
+                    mapOf("errorCode" to errorCode.toString()),
+                )
+            }
         }
 
-        override fun onScanFailed(errorCode: Int) {
-            scanning = false
-            log.event(
-                "BLE_SCAN_FAILED",
-                mapOf("errorCode" to errorCode.toString()),
-            )
-        }
-    }
+    private fun newAdvertiseCallback(generation: Int, hex: String): AdvertiseCallback =
+        object : AdvertiseCallback() {
+            override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
+                if (generation != advertiseGeneration.get()) return
+                log.event(
+                    "BLE_ADVERTISE_STARTED",
+                    mapOf("hex" to hex),
+                )
+            }
 
-    private val advertiseCallback = object : AdvertiseCallback() {
-        override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-            log.event(
-                "BLE_ADVERTISE_STARTED",
-                mapOf("hex" to (advertisePayloadHex ?: "")),
-            )
+            override fun onStartFailure(errorCode: Int) {
+                if (generation != advertiseGeneration.get()) return
+                advertising = false
+                advertiser = null
+                advertisePayloadHex = null
+                advertiseCallback = null
+                advertiseGeneration.incrementAndGet()
+                log.event(
+                    "BLE_ADVERTISE_FAILED",
+                    mapOf("errorCode" to errorCode.toString()),
+                )
+            }
         }
-
-        override fun onStartFailure(errorCode: Int) {
-            advertising = false
-            log.event(
-                "BLE_ADVERTISE_FAILED",
-                mapOf("errorCode" to errorCode.toString()),
-            )
-        }
-    }
 
     fun startScan() {
         if (scanning) return
@@ -93,25 +121,42 @@ class BleProbe(
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
+        // Assign state and capture the generation BEFORE startScan: a
+        // binder-thread callback may run as soon as this call returns (or
+        // before we regain control) and must never see uninitialized state.
+        val generation = scanGeneration.incrementAndGet()
+        val callback = newScanCallback(generation)
+        scanner = leScanner
+        scanning = true
+        scanCallback = callback
         try {
-            leScanner.startScan(null, settings, scanCallback)
-            scanner = leScanner
-            scanning = true
+            leScanner.startScan(null, settings, callback)
             log.event("BLE_SCAN_STARTED")
         } catch (e: Exception) {
+            if (generation == scanGeneration.get()) {
+                scanning = false
+                scanner = null
+                scanCallback = null
+                scanGeneration.incrementAndGet()
+            }
             log.event("BLE_SCAN_FAILED", mapOf("error" to describe(e)))
         }
     }
 
     fun stopScan() {
         if (!scanning) return
+        val callback = scanCallback
+        val leScanner = scanner
         scanning = false
+        // Invalidate in-flight callbacks before unregistering the scan.
+        scanGeneration.incrementAndGet()
         try {
-            scanner?.stopScan(scanCallback)
+            if (callback != null) leScanner?.stopScan(callback)
         } catch (e: Exception) {
             log.event("BLE_SCAN_FAILED", mapOf("error" to describe(e)))
         }
         scanner = null
+        scanCallback = null
         log.event("BLE_SCAN_STOPPED")
     }
 
@@ -144,26 +189,47 @@ class BleProbe(
             .setTimeout(0)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
             .build()
+        // Assign state and capture the generation BEFORE startAdvertising:
+        // onStartSuccess may run on a binder thread before this call
+        // returns, and an early onStartFailure must not be overwritten
+        // back to advertising = true afterwards.
+        val hex = payload.toHex()
+        val generation = advertiseGeneration.incrementAndGet()
+        val callback = newAdvertiseCallback(generation, hex)
+        advertisePayloadHex = hex
+        advertising = true
+        advertiser = leAdvertiser
+        advertiseCallback = callback
         try {
-            leAdvertiser.startAdvertising(settings, advertiseData, advertiseCallback)
-            advertiser = leAdvertiser
-            advertising = true
-            advertisePayloadHex = payload.toHex()
+            leAdvertiser.startAdvertising(settings, advertiseData, callback)
         } catch (e: Exception) {
+            if (generation == advertiseGeneration.get()) {
+                advertising = false
+                advertiser = null
+                advertisePayloadHex = null
+                advertiseCallback = null
+                advertiseGeneration.incrementAndGet()
+            }
             log.event("BLE_ADVERTISE_FAILED", mapOf("error" to describe(e)))
         }
     }
 
     fun stopAdvertise() {
-        if (!advertising && advertiser == null) return
+        val callback = advertiseCallback
+        val leAdvertiser = advertiser
+        if (!advertising && leAdvertiser == null && callback == null) return
         advertising = false
+        // Invalidate in-flight callbacks before unregistering so a late
+        // onStartSuccess cannot log STARTED after STOPPED.
+        advertiseGeneration.incrementAndGet()
         try {
-            advertiser?.stopAdvertising(advertiseCallback)
+            if (callback != null) leAdvertiser?.stopAdvertising(callback)
         } catch (e: Exception) {
             log.event("BLE_ADVERTISE_FAILED", mapOf("error" to describe(e)))
         }
         advertiser = null
         advertisePayloadHex = null
+        advertiseCallback = null
         log.event("BLE_ADVERTISE_STOPPED")
     }
 
