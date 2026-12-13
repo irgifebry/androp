@@ -85,16 +85,23 @@ even joined.
 ### Supplementary client-discovery evidence (not a fifth path)
 
 Three client-probe attempts (`Probe Discovered AirDrop`, 20 s
-timeout each) ended in `CLIENT_INFO_FAILED`: twice the probe's own
-responder service was resolved first (at the device's
-infrastructure address, where the gateway-bound responder refuses),
-and once, with the responder stopped, discovery timed out with no
-`_airdrop._tcp` service resolved over infrastructure Wi-Fi. The
-third attempt ran with the Mac on the hotspot and again resolved
-only the probe's own service. These results are not attributed to
-any path verdict (the transport was not path-specific), but they
-bound the design space: the Mac's AirDrop service was never the
-service the client probe resolved.
+timeout each) all ended in `CLIENT_INFO_FAILED`:
+
+1. Session 1, attempt 1: the probe's own responder service was
+   resolved first, at the device's infrastructure address, where
+   the gateway-bound responder refuses the connection.
+2. Session 1, attempt 2, with the responder stopped: discovery
+   timed out with no `_airdrop._tcp` service resolved over
+   infrastructure Wi-Fi.
+3. Session 2, the hotspot client-direction check (with the Mac on
+   the hotspot): the probe's own service was again the only
+   service resolved — at the device's infrastructure address,
+   where the gateway-bound responder refuses the connection.
+
+These results are not attributed to any path verdict (the
+transport was not path-specific), but they bound the design
+space: the Mac's AirDrop service was never the service the client
+probe resolved.
 
 ## UI driving and setup notes
 
