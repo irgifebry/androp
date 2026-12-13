@@ -14,8 +14,9 @@ import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.math.BigInteger
 import java.net.InetAddress
 import java.net.Socket
@@ -49,11 +50,16 @@ data class ResponderReply(
  * NSD registration is skipped when no manager is available (the TLS
  * socket still starts and a `RESPONDER_FAILED` event records why).
  *
- * [start] assigns all state before starting the accept thread, and
- * [stop] bumps the generation first so in-flight accept/handshake
- * callbacks from a superseded session cannot log stale events after
- * the socket is closed. Closing the server socket unblocks
- * `accept()`, so the accept thread exits cleanly in [stop].
+ * [start] only spawns a daemon worker thread: DNS resolution,
+ * certificate generation, and binding all happen on that worker,
+ * and the outcome is reported via `RESPONDER_STARTED` /
+ * `RESPONDER_FAILED` events, so the calling (main) thread never
+ * blocks on setup. [stop] bumps the generation first so in-flight
+ * setup/accept/handshake callbacks from a superseded session cannot
+ * log stale events after the socket is closed, and it never joins
+ * worker threads (the caller may be the main thread). Closing the
+ * server socket unblocks `accept()`, so the accept thread exits on
+ * its own after [stop].
  */
 class AirdropResponderProbe(
     private val log: ProbeLog,
@@ -108,35 +114,116 @@ class AirdropResponderProbe(
     fun start(bindIp: String) {
         if (running) stop()
         val gen = generation.incrementAndGet()
-        val socket = try {
+        // Mark the session active before spawning the worker so a
+        // concurrent stop()/restart is generation-guarded; the
+        // worker clears this again if setup fails while its
+        // generation is still current.
+        running = true
+        val worker = Thread({ startOnWorker(gen, bindIp) }, "androp-responder-start")
+        worker.isDaemon = true
+        worker.start()
+    }
+
+    /**
+     * Runs on the start worker thread (never the caller's thread):
+     * resolves the bind address, generates the certificate, binds
+     * the server socket, registers NSD, emits
+     * `RESPONDER_STARTED`, and starts the accept thread. A
+     * superseded generation closes its socket and logs nothing.
+     */
+    private fun startOnWorker(gen: Int, bindIp: String) {
+        val socket: SSLServerSocket
+        try {
             val address =
                 if (bindIp.isBlank()) InetAddress.getByName("0.0.0.0")
                 else InetAddress.getByName(bindIp.trim())
-            val server = serverSslContext().serverSocketFactory
+            socket = serverSslContext().serverSocketFactory
                 .createServerSocket(port, BACKLOG, address) as SSLServerSocket
-            server
         } catch (e: Exception) {
-            log.event(
-                "RESPONDER_FAILED",
-                mapOf("bindIp" to bindIp, "error" to describe(e)),
-            )
+            failStart(gen, bindIp, e)
+            return
+        } catch (e: LinkageError) {
+            // E.g. a BouncyCastle NoClassDefFoundError on device:
+            // report it as evidence instead of crashing the worker.
+            failStart(gen, bindIp, e)
             return
         }
-        running = true
-        serverSocket = socket
-        val actualPort = socket.localPort
-        registerNsd(gen, actualPort)
-        val boundIp = bindIp.ifBlank {
-            socket.inetAddress?.hostAddress ?: bindIp
+        synchronized(this) {
+            if (gen != generation.get()) {
+                closeQuietly(socket)
+                return
+            }
+            serverSocket = socket
+            running = true
         }
-        log.event(
-            "RESPONDER_STARTED",
-            mapOf("bindIp" to boundIp, "port" to actualPort.toString()),
-        )
-        val thread = Thread({ serveLoop(gen, socket) }, "androp-responder")
-        thread.isDaemon = true
-        serverThread = thread
-        thread.start()
+        if (gen != generation.get()) {
+            clearServerSocketIf(socket)
+            closeQuietly(socket)
+            return
+        }
+        try {
+            val actualPort = socket.localPort
+            registerNsd(gen, actualPort)
+            val boundIp = bindIp.ifBlank {
+                socket.inetAddress?.hostAddress ?: bindIp
+            }
+            if (gen != generation.get()) {
+                clearServerSocketIf(socket)
+                closeQuietly(socket)
+                return
+            }
+            log.event(
+                "RESPONDER_STARTED",
+                mapOf("bindIp" to boundIp, "port" to actualPort.toString()),
+            )
+            val thread = Thread({ serveLoop(gen, socket) }, "androp-responder")
+            thread.isDaemon = true
+            serverThread = thread
+            thread.start()
+        } catch (e: Exception) {
+            failStart(gen, bindIp, e, socket)
+        } catch (e: LinkageError) {
+            failStart(gen, bindIp, e, socket)
+        }
+    }
+
+    private fun failStart(
+        gen: Int,
+        bindIp: String,
+        e: Throwable,
+        socket: SSLServerSocket? = null,
+    ) {
+        if (socket != null) {
+            clearServerSocketIf(socket)
+            closeQuietly(socket)
+        }
+        synchronized(this) {
+            if (gen == generation.get()) running = false
+        }
+        if (gen == generation.get()) {
+            log.event(
+                "RESPONDER_FAILED",
+                mapOf(
+                    "bindIp" to bindIp,
+                    "error" to describe(e),
+                    "errorType" to e.javaClass.simpleName,
+                ),
+            )
+        }
+    }
+
+    private fun clearServerSocketIf(socket: SSLServerSocket) {
+        synchronized(this) {
+            if (serverSocket === socket) serverSocket = null
+        }
+    }
+
+    private fun closeQuietly(socket: java.io.Closeable?) {
+        try {
+            socket?.close()
+        } catch (e: Exception) {
+            // Best-effort close.
+        }
     }
 
     @Synchronized
@@ -174,15 +261,11 @@ class AirdropResponderProbe(
                 // Best-effort close of a client connection.
             }
         }
-        val thread = serverThread
+        // Deliberately no join(): stop() may run on the main thread,
+        // and the accept thread exits on its own because closing the
+        // server socket unblocks accept() and the generation bump
+        // ends its loop. Dropping the reference is enough.
         serverThread = null
-        if (thread != null && thread !== Thread.currentThread()) {
-            try {
-                thread.join(STOP_JOIN_MS)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
-        }
     }
 
     private fun registerNsd(gen: Int, actualPort: Int) {
@@ -278,38 +361,28 @@ class AirdropResponderProbe(
                     ),
                 )
                 sslSocket.soTimeout = REQUEST_TIMEOUT_MS
-                val reader = BufferedReader(
-                    InputStreamReader(socket.inputStream, StandardCharsets.UTF_8),
-                )
+                // One byte stream for headers and body: bytes buffered
+                // while reading headers are therefore accounted for
+                // (and discarded) as exact Content-Length bytes, never
+                // as decoded chars.
+                val input = BufferedInputStream(socket.inputStream, 8192)
                 var requestLine: String? = null
                 while (requestLine == null) {
-                    val line = reader.readLine() ?: break
+                    val line = ResponderHttp.readLine(input) ?: break
                     if (line.isNotEmpty()) requestLine = line
                 }
                 if (requestLine == null) return
                 val parts = requestLine.split(' ')
                 val method = parts.firstOrNull().orEmpty()
                 val rawPath = parts.getOrNull(1).orEmpty()
-                var contentLength = 0
-                var expectContinue = false
+                val headerLines = mutableListOf<String>()
                 while (true) {
-                    val headerLine = reader.readLine() ?: break
+                    val headerLine = ResponderHttp.readLine(input) ?: break
                     if (headerLine.isEmpty()) break
-                    val separator = headerLine.indexOf(':')
-                    if (separator > 0) {
-                        val name = headerLine.substring(0, separator).trim()
-                        val value = headerLine.substring(separator + 1).trim()
-                        if (name.equals("Content-Length", ignoreCase = true)) {
-                            contentLength = value.toIntOrNull() ?: 0
-                        } else if (
-                            name.equals("Expect", ignoreCase = true) &&
-                            value.equals("100-continue", ignoreCase = true)
-                        ) {
-                            expectContinue = true
-                        }
-                    }
+                    headerLines += headerLine
                 }
-                if (expectContinue) {
+                val headers = ResponderHttp.parseHeaders(headerLines)
+                if (headers.expectContinue) {
                     val interim = socket.outputStream
                     interim.write(
                         "HTTP/1.1 100 Continue\r\n\r\n"
@@ -317,7 +390,11 @@ class AirdropResponderProbe(
                     )
                     interim.flush()
                 }
-                if (contentLength > 0) discardBody(reader, contentLength)
+                if (!ResponderHttp.consumeBody(input, headers)) {
+                    // Truncated/EOF body: the peer is gone, so there
+                    // is no useful response to send before closing.
+                    return
+                }
                 val reply = route(method, rawPath)
                 if (gen == generation.get()) {
                     val cleanPath = rawPath.substringBefore('?')
@@ -354,16 +431,6 @@ class AirdropResponderProbe(
             }
         } finally {
             synchronized(connectionsLock) { activeSockets -= connection }
-        }
-    }
-
-    private fun discardBody(reader: BufferedReader, contentLength: Int) {
-        val buffer = CharArray(minOf(contentLength, MAX_DISCARD_CHUNK))
-        var remaining = contentLength
-        while (remaining > 0) {
-            val read = reader.read(buffer, 0, minOf(buffer.size, remaining))
-            if (read < 0) break
-            remaining -= read
         }
     }
 
@@ -467,7 +534,7 @@ class AirdropResponderProbe(
 </plist>
 """
 
-    private fun describe(e: Exception): String =
+    private fun describe(e: Throwable): String =
         e.message ?: e.javaClass.simpleName
 
     companion object {
@@ -478,11 +545,157 @@ class AirdropResponderProbe(
         private const val BACKLOG = 50
         private const val HANDSHAKE_TIMEOUT_MS = 10_000
         private const val REQUEST_TIMEOUT_MS = 10_000
-        private const val MAX_DISCARD_CHUNK = 8192
-        private const val STOP_JOIN_MS = 2_000L
         private const val DAY_MS = 86_400_000L
         private const val VALIDITY_MS = 365 * DAY_MS
         private const val KEYSTORE_ALIAS = "androp-probe"
         private val KEYSTORE_PASSWORD = "androp-probe".toCharArray()
+    }
+}
+
+/**
+ * Byte-accurate HTTP request parsing helpers for the responder.
+ *
+ * Everything operates on a single [InputStream] so bytes buffered
+ * while reading the request line/headers are the same bytes later
+ * discarded as body. `Content-Length` is always treated as a byte
+ * count (never decoded chars), and chunked transfer-encoding is
+ * fully decoded (chunk extensions and trailer headers consumed) so
+ * the body is completely consumed before the responder replies and
+ * closes the socket.
+ *
+ * The functions are deterministic over any input stream, which lets
+ * the JVM unit tests drive them with `ByteArrayInputStream`.
+ */
+internal object ResponderHttp {
+
+    data class Headers(
+        val contentLength: Long = -1,
+        val chunked: Boolean = false,
+        val expectContinue: Boolean = false,
+    )
+
+    private const val MAX_LINE_BYTES = 8192
+    private const val DISCARD_BUFFER_BYTES = 8192
+
+    /**
+     * Reads one line terminated by LF (with an optional preceding
+     * CR stripped), decoded as ISO-8859-1 (the HTTP header encoding).
+     * Returns null only when EOF is reached before any byte; a
+     * partial final line at EOF is returned as-is.
+     */
+    fun readLine(input: InputStream): String? {
+        val out = ByteArrayOutputStream()
+        var readAny = false
+        while (true) {
+            val byte = input.read()
+            if (byte == -1) {
+                return if (readAny) lineString(out) else null
+            }
+            readAny = true
+            if (byte == '\n'.code) {
+                return lineString(out)
+            }
+            out.write(byte)
+            if (out.size() > MAX_LINE_BYTES) {
+                throw java.io.IOException("HTTP line too long")
+            }
+        }
+    }
+
+    private fun lineString(out: ByteArrayOutputStream): String {
+        var bytes = out.toByteArray()
+        if (bytes.isNotEmpty() && bytes[bytes.size - 1] == '\r'.code.toByte()) {
+            bytes = bytes.copyOf(bytes.size - 1)
+        }
+        return String(bytes, StandardCharsets.ISO_8859_1)
+    }
+
+    /** Parses header lines (without their CRLF terminators). */
+    fun parseHeaders(lines: List<String>): Headers {
+        var contentLength = -1L
+        var chunked = false
+        var expectContinue = false
+        for (line in lines) {
+            val separator = line.indexOf(':')
+            if (separator <= 0) continue
+            val name = line.substring(0, separator).trim()
+            val value = line.substring(separator + 1).trim()
+            when {
+                name.equals("Content-Length", ignoreCase = true) -> {
+                    contentLength = value.toLongOrNull()?.coerceAtLeast(0) ?: -1
+                }
+                name.equals("Transfer-Encoding", ignoreCase = true) -> {
+                    if (value.lowercase().contains("chunked")) chunked = true
+                }
+                name.equals("Expect", ignoreCase = true) -> {
+                    if (value.equals("100-continue", ignoreCase = true)) {
+                        expectContinue = true
+                    }
+                }
+            }
+        }
+        return Headers(contentLength, chunked, expectContinue)
+    }
+
+    /**
+     * Discards exactly [count] bytes. Returns false when EOF is hit
+     * before [count] bytes were available; inspectors/tests can then
+     * check the stream position/remaining bytes.
+     */
+    fun discardExact(input: InputStream, count: Long): Boolean {
+        if (count <= 0) return true
+        val buffer = ByteArray(DISCARD_BUFFER_BYTES)
+        var remaining = count
+        while (remaining > 0) {
+            val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+            val read = input.read(buffer, 0, toRead)
+            if (read == -1) return false
+            remaining -= read
+        }
+        return true
+    }
+
+    /** Parses a chunk-size line, ignoring any `;` extensions. */
+    fun parseChunkSize(line: String): Long? {
+        val token = line.substringBefore(';').trim()
+        if (token.isEmpty()) return null
+        return token.toLongOrNull(16)?.coerceAtLeast(0)
+    }
+
+    /**
+     * Decodes and discards a chunked body: for each chunk, the
+     * hex size line, exactly that many bytes, and the trailing CRLF;
+     * finishing with the zero chunk and any trailer header lines up
+     * to the empty line. Returns false on EOF/malformed framing.
+     */
+    fun discardChunked(input: InputStream): Boolean {
+        while (true) {
+            val sizeLine = readLine(input) ?: return false
+            val chunkSize = parseChunkSize(sizeLine) ?: return false
+            if (chunkSize == 0L) {
+                while (true) {
+                    val trailerLine = readLine(input) ?: return false
+                    if (trailerLine.isEmpty()) break
+                }
+                return true
+            }
+            if (!discardExact(input, chunkSize)) return false
+            val framingLine = readLine(input) ?: return false
+            if (framingLine.isNotEmpty()) return false
+        }
+    }
+
+    /**
+     * Consumes the request body described by [headers]: chunked
+     * transfer-encoding takes precedence over `Content-Length`
+     * (per HTTP semantics), otherwise exactly `Content-Length`
+     * bytes are discarded. A missing/invalid length means no body.
+     */
+    fun consumeBody(input: InputStream, headers: Headers): Boolean {
+        return when {
+            headers.chunked -> discardChunked(input)
+            headers.contentLength > 0 -> discardExact(input, headers.contentLength)
+            else -> true
+        }
     }
 }

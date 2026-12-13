@@ -187,6 +187,15 @@ class ProbeChannel(
                                 "responderStart failed: ${describe(e)}",
                                 null,
                             )
+                        } catch (e: LinkageError) {
+                            // E.g. a BouncyCastle NoClassDefFoundError
+                            // while loading the responder classes:
+                            // report it instead of crashing.
+                            result.error(
+                                "RESPONDER_FAILED",
+                                "responderStart failed: ${describe(e)}",
+                                null,
+                            )
                         }
                     }
                     "responderStop" -> {
@@ -251,7 +260,7 @@ class ProbeChannel(
         }
     }
 
-    private fun describe(e: Exception): String =
+    private fun describe(e: Throwable): String =
         e.message ?: e.javaClass.simpleName
 
     override fun onListen(arguments: Any?, sink: EventChannel.EventSink?) {
