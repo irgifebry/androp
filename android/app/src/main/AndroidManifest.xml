@@ -10,6 +10,12 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <!-- Required to hold a MulticastLock for mDNS (NsdManager)
+         discovery, and for the probe TLS sockets. The INTERNET
+         permission is also merged in from the debug/profile
+         manifests; declaring it here covers release builds. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="Androp Probe"
         android:name="${applicationName}"

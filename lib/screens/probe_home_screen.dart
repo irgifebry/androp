@@ -22,6 +22,7 @@ class ProbeHomeScreen extends StatefulWidget {
 class _ProbeHomeScreenState extends State<ProbeHomeScreen> {
   DeviceInventory? _inventory;
   String? _error;
+  String? _hotspotGatewayIp;
   final List<ProbeEvent> _events = [];
   StreamSubscription<ProbeEvent>? _subscription;
 
@@ -31,7 +32,17 @@ class _ProbeHomeScreenState extends State<ProbeHomeScreen> {
     _subscription = widget.bridge.events().listen(
       (event) {
         if (!mounted) return;
-        setState(() => _events.add(event));
+        setState(() {
+          _events.add(event);
+          // The hotspot gateway is the responder bind address when
+          // the responder runs over the local-only hotspot.
+          if (event.name == 'HOTSPOT_STARTED') {
+            final gatewayIp = event.fields['gatewayIp'];
+            if (gatewayIp != null && gatewayIp.isNotEmpty) {
+              _hotspotGatewayIp = gatewayIp;
+            }
+          }
+        });
       },
       onError: (Object error) {
         if (!mounted) return;
@@ -144,9 +155,41 @@ class _ProbeHomeScreenState extends State<ProbeHomeScreen> {
   Future<void> _stopHotspot() async {
     try {
       await widget.bridge.hotspotStop();
+      if (!mounted) return;
+      setState(() => _hotspotGatewayIp = null);
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = 'Stop local-only hotspot failed: $error');
+    }
+  }
+
+  Future<void> _startResponder() async {
+    try {
+      // Bind to the hotspot gateway when a hotspot is running;
+      // otherwise bind to all interfaces so the responder is
+      // reachable on the currently connected network.
+      await widget.bridge.responderStart(_hotspotGatewayIp ?? '0.0.0.0', 8771);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Start responder failed: $error');
+    }
+  }
+
+  Future<void> _stopResponder() async {
+    try {
+      await widget.bridge.responderStop();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Stop responder failed: $error');
+    }
+  }
+
+  Future<void> _probeDiscoveredAirDrop() async {
+    try {
+      await widget.bridge.clientProbeInfo(20);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Probe discovered AirDrop failed: $error');
     }
   }
 
@@ -239,6 +282,21 @@ class _ProbeHomeScreenState extends State<ProbeHomeScreen> {
                     ElevatedButton(
                       onPressed: _stopHotspot,
                       child: const Text('Stop local-only hotspot'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _startResponder,
+                      child: const Text('Start Responder'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _stopResponder,
+                      child: const Text('Stop Responder'),
+                    ),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _probeDiscoveredAirDrop,
+                      child: const Text('Probe Discovered AirDrop'),
                     ),
                     const SizedBox(height: 16),
                     if (_error != null)

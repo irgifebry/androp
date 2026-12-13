@@ -17,6 +17,9 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "id.androp.probe"
+        // BouncyCastle (bcprov + bcpkix) exceeds the single-dex method
+        // limit; native multidex is available at minSdk 29.
+        multiDexEnabled = true
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 29
@@ -46,4 +49,14 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // Runtime self-signed certificate generation for the AirDrop
+    // responder probe; the certificate is created in memory only and is
+    // never persisted. bcpkix supplies the JCA certificate builder and
+    // brings bcprov/bcutil transitively (declared explicitly for clarity).
+    implementation("org.bouncycastle:bcprov-jdk18on:1.79")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.79")
+    testImplementation("junit:junit:4.13.2")
 }

@@ -17,15 +17,24 @@ import java.io.File
  * `EventSink` must be called there, while probe callbacks (for example BLE
  * scan/advertise callbacks) arrive on binder threads.
  */
-class ProbeLog(
-    context: Context,
-    private val emit: (name: String, fields: Map<String, String>) -> Unit,
+class ProbeLog private constructor(
+    context: Context?,
+    private val emit: ((name: String, fields: Map<String, String>) -> Unit)?,
+    private val enabled: Boolean,
 ) {
-    private val logFile: File = File(context.cacheDir, "probe-log.jsonl")
+    constructor(
+        context: Context,
+        emit: (name: String, fields: Map<String, String>) -> Unit,
+    ) : this(context, emit, true)
+
+    private val logFile: File? =
+        if (enabled && context != null) File(context.cacheDir, "probe-log.jsonl") else null
     private val lock = Any()
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler: Handler? =
+        if (enabled) Handler(Looper.getMainLooper()) else null
 
     fun event(name: String, fields: Map<String, String> = emptyMap()) {
+        if (!enabled) return
         val record = JSONObject()
         record.put("ts", System.currentTimeMillis())
         record.put("name", name)
@@ -35,17 +44,20 @@ class ProbeLog(
         Log.d(TAG, line)
         synchronized(lock) {
             try {
-                logFile.appendText(line + "\n")
+                logFile?.appendText(line + "\n")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to append to probe log file", e)
             }
         }
-        mainHandler.post { emit(name, fields) }
+        mainHandler?.post { emit?.invoke(name, fields) }
     }
 
-    fun exportFile(): File = logFile
+    fun exportFile(): File = logFile ?: File("noop-probe-log.jsonl")
 
     companion object {
         const val TAG = "AndropProbe"
+
+        /** Test-only logger that touches neither the file nor the channel. */
+        fun noop(): ProbeLog = ProbeLog(null, null, false)
     }
 }

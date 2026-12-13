@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.os.Build
 import androidx.core.app.ActivityCompat
+import id.androp.probe.airdrop.AirdropClientProbe
+import id.androp.probe.airdrop.AirdropResponderProbe
 import id.androp.probe.ble.BleProbe
 import id.androp.probe.wifi.HotspotProbe
 import id.androp.probe.wifi.P2pAwareProbe
@@ -15,10 +17,10 @@ import io.flutter.plugin.common.MethodChannel
  * Registers the probe method/event channels with the Flutter engine.
  *
  * `inventory`, `requestRuntimePermissions`, the BLE scan/advertise
- * methods, and the Wi-Fi Direct/Aware/LocalOnlyHotspot methods are
- * implemented here. Methods owned by later probe phases reply
- * `notImplemented` explicitly (never crash, never fake success) until their
- * phase replaces them. Expected probe failures are reported by the probe
+ * methods, the Wi-Fi Direct/Aware/LocalOnlyHotspot methods, and the
+ * AirDrop responder/client probe methods are implemented here.
+ * Unknown methods reply `notImplemented` explicitly (never crash,
+ * never fake success). Expected probe failures are reported by the probe
  * classes as log events; an unexpected exception escaping a probe call is
  * converted here into a descriptive `PlatformException` result error.
  */
@@ -36,6 +38,12 @@ class ProbeChannel(
     private val bleProbe: BleProbe by lazy { BleProbe(activity, log) }
     private val p2pAwareProbe: P2pAwareProbe by lazy { P2pAwareProbe(activity, log) }
     private val hotspotProbe: HotspotProbe by lazy { HotspotProbe(activity, log) }
+    private val clientProbe: AirdropClientProbe by lazy {
+        AirdropClientProbe(log, activity)
+    }
+
+    // Replaced on every responderStart so the requested port is honored.
+    @Volatile private var responderProbe: AirdropResponderProbe? = null
 
     fun register() {
         MethodChannel(engine.dartExecutor.binaryMessenger, METHODS_CHANNEL)
@@ -148,8 +156,69 @@ class ProbeChannel(
                             )
                         }
                     }
-                    // Implemented by later probe phases:
-                    // responderStart, responderStop, clientProbeInfo.
+                    "responderStart" -> {
+                        try {
+                            val args = call.arguments as? Map<*, *>
+                            val bindIp = args?.get("bindIp")?.toString() ?: ""
+                            val requestedPort =
+                                (args?.get("port") as? Number)?.toInt()
+                                    ?: AirdropResponderProbe.DEFAULT_PORT
+                            if (requestedPort !in 0..65535) {
+                                result.error(
+                                    "BAD_PORT",
+                                    "responderStart port out of range: $requestedPort",
+                                    null,
+                                )
+                            } else {
+                                val previous = responderProbe
+                                val probe = AirdropResponderProbe(
+                                    log,
+                                    requestedPort,
+                                    activity,
+                                )
+                                previous?.stop()
+                                responderProbe = probe
+                                probe.start(bindIp)
+                                result.success(null)
+                            }
+                        } catch (e: Exception) {
+                            result.error(
+                                "RESPONDER_FAILED",
+                                "responderStart failed: ${describe(e)}",
+                                null,
+                            )
+                        }
+                    }
+                    "responderStop" -> {
+                        try {
+                            responderProbe?.stop()
+                            result.success(null)
+                        } catch (e: Exception) {
+                            result.error(
+                                "RESPONDER_FAILED",
+                                "responderStop failed: ${describe(e)}",
+                                null,
+                            )
+                        }
+                    }
+                    "clientProbeInfo" -> {
+                        try {
+                            val args = call.arguments as? Map<*, *>
+                            val timeoutSec =
+                                (args?.get("timeoutSec") as? Number)?.toLong()
+                                    ?: 20L
+                            // Runs on a native background thread; the
+                            // outcome arrives as CLIENT_INFO_* events.
+                            clientProbe.discoverAndProbeInfo(timeoutSec)
+                            result.success(null)
+                        } catch (e: Exception) {
+                            result.error(
+                                "CLIENT_PROBE_FAILED",
+                                "clientProbeInfo failed: ${describe(e)}",
+                                null,
+                            )
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
