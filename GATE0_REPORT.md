@@ -1,107 +1,107 @@
-# Androp Gate 0 Probe — Session Report
+# Androp Gate 0 Probe — Final Session Report
 
 ## Summary
 
-Gate 0 session 1 was executed on 2026-12-13 against the owner's Mac
-with AirDrop discoverable as "Everyone for 10 minutes", using the
-Android test device over USB. **No path reached
-`passProvisionalMac`. The BLE path reached a partial signal only;
-the other paths are inconclusive because their attempt budget was
-not exhausted. Gate 0 conclusion: stop at this report for now —
-session 2 of 2 remains available for the remaining attempts listed
-at the end.**
+Gate 0 was executed in two sessions on 2026-12-13 against the
+owner's Mac (AirDrop discoverable as "Everyone for 10 minutes",
+re-verified before every counted attempt) using the Android test
+device over USB. **No path reached
+`peer && TLS && INFO-or-ASK exchanged`. With the full attempt
+budget spent (3 per path), every path's final verdict is
+`negativeConclusive`: the Gate 0 conclusion is stop — this probe
+design does not pass the gate.**
 
-Verdicts were computed with the Dart `verdictFor` function
+Final verdicts were computed with the Dart `verdictFor` function
 (`lib/gate/gate_verdict.dart`) via a throwaway `flutter test`
-carrying the exact session `PathEvidence` values below (the test
-file was deleted after the run and is not committed). All paths use
-`Qualification.normalApk`.
+carrying the exact final `PathEvidence` values below (the test
+file was deleted after the run and is not committed). All paths
+use `Qualification.normalApk`.
 
 ## Positive control
 
-The positive control gates on three conditions (amended after
-session-1 pre-checks showed that a same-host mDNS self-browse does
-not reliably list the Mac's own `_airdrop._tcp` service on this OS,
-so self-browse is kept inside the script only as a non-gating
-diagnostic):
+The control gates on: `awdl0` reports `status: active`; the
+AirDrop discoverable mode reads `Everyone`
+(`com.apple.sharingd DiscoverableMode`, read-only — the script
+never changes AirDrop settings); and the `sharingd` log is
+readable. A 10-second `_airdrop._tcp` browse is kept inside the
+script only as a non-gating diagnostic, because a Mac does not
+reliably list its own AirDrop service to a same-host browse on
+this OS. The control printed `POSITIVE_CONTROL_OK` (exit 0), and
+discoverable mode was re-read before every counted attempt group
+in both sessions; no attempt was counted after a mode drop.
 
-1. `awdl0` reports `status: active` — pass.
-2. `defaults read com.apple.sharingd DiscoverableMode` is
-   `Everyone` (read-only check; the script never changes AirDrop
-   settings) — pass before every counted attempt.
-3. The `sharingd` unified log is readable — pass.
+All session evidence (Mac capture, pulled probe logs, screenshots)
+lives only in the local git-ignored evidence directory. This
+report cites event names, counts, and verdict tiers only — no
+device serial, model, SoC, Mac hostname or proper device name,
+addresses, network names or passwords, fingerprints, or service
+instance names beyond the probe's own code-defined names.
 
-`tools/mac/positive-control.sh` printed `POSITIVE_CONTROL_OK`
-(exit 0). Discoverable mode was re-read before each attempt group;
-every counted session-1 attempt started while the mode was still
-`Everyone`.
+## Final per-path results
 
-Session evidence (Mac capture, pulled probe logs, screenshots) is
-stored only in the local git-ignored evidence directory and is not
-committed. This report cites event names, counts, and verdict tiers
-only — no device serial, model, SoC, Mac hostname or proper device
-name, addresses, SSIDs, fingerprints, or service instance names.
+| Path | Positive control | Attempts (total) | Key events | PathEvidence (peer / TLS / INFO-or-ASK / control / attempts) | verdictFor |
+|------|------------------|------------------|------------|---------------------------------------------------------------|------------|
+| `ble` | pass | 3 scan (+3 advertise) | Session 1 attempt 1 failed (`bluetooth_le_scanner_unavailable` / `bluetooth_le_advertiser_unavailable`) with the test device's Bluetooth off; attempts 2 and 3 (15 s scans, after enabling Bluetooth): `BLE_SCAN_STARTED`, 167 and 191× `BLE_APPLE_SEEN`, `BLE_SCAN_STOPPED`; advertise started/stopped each time after the first | true / false / false / true / 3 | `negativeConclusive` |
+| `p2p` | pass | 3 | `P2P_PEERS` count 0 on all three discovery attempts (no peers seen, ever) | false / false / false / true / 3 | `negativeConclusive` |
+| `aware` | pass | 3 | `AWARE_PUBLISH_STARTED` on all three publish/subscribe cycles; session 1 also logged `WIFI_PATH_UNSUPPORTED` (`subscribe_session_terminated`, `publish_session_terminated` ×2) asynchronously; no `AWARE_PEER_SEEN` ever | false / false / false / true / 3 | `negativeConclusive` |
+| `hotspot` | pass | 3 | `HOTSPOT_STARTED` + `RESPONDER_STARTED` (gateway bind, port 8771) whenever set up. Attempt 2 (Mac joined to the hotspot; gateway `ping` verified; responder BLE advertisement also running): the Mac could resolve the probe's `_airdrop._tcp` responder service over the hotspot subnet, but Finder AirDrop (set to Everyone) never listed the probe device across ~3 minutes including a picker reopen (attempt 3), and no `RESPONDER_TLS_ESTABLISHED` / `RESPONDER_INFO` / `RESPONDER_ASK` ever arrived | true (mDNS service at least resolved from the Mac; never listed by sharingd, no connection) / false / false / true / 3 | `negativeConclusive` |
 
-## Per-path results
-
-| Path | Positive control | Attempts | Key events | PathEvidence (peer / TLS / INFO-or-ASK / control / attempts) | verdictFor |
-|------|------------------|----------|------------|---------------------------------------------------------------|------------|
-| `ble` | pass | 2 (scan) + 2 (advertise) | Attempt 1: `BLE_SCAN_FAILED` (`bluetooth_le_scanner_unavailable`), `BLE_ADVERTISE_FAILED` (`bluetooth_le_advertiser_unavailable`) — the test device's Bluetooth was off. Bluetooth was then enabled on the test device. Attempt 2 (15 s scan): `BLE_SCAN_STARTED`, 167×`BLE_APPLE_SEEN`, `BLE_SCAN_STOPPED`; `BLE_ADVERTISE_STARTED`, `BLE_ADVERTISE_STOPPED` | true / false / false / true / 2 | `partialOnly` |
-| `p2p` | pass | 1 | `P2P_PEERS` with count 0 (no peers seen) | false / false / false / true / 1 | `inconclusive` |
-| `aware` | pass | 1 | `AWARE_PUBLISH_STARTED`, then `WIFI_PATH_UNSUPPORTED` (`subscribe_session_terminated`), `WIFI_PATH_UNSUPPORTED` (`publish_session_terminated`, ×2); no peer seen | false / false / false / true / 1 | `inconclusive` |
-| `hotspot` | pass | 1 | `HOTSPOT_STARTED`, `RESPONDER_STARTED` on the hotspot gateway (port 8771); no `RESPONDER_TLS_ESTABLISHED`, `RESPONDER_INFO`, or `RESPONDER_ASK` — the Mac did not join the hotspot in this session, so the responder had no peer to serve | false / false / false / true / 1 | `inconclusive` |
-
-Notes on attempt counting: for `ble`, attempts are scan attempts
-(advertise attempts mirror them: 1 failed + 1 started/stopped). For
-`aware`, one attempt is one publish/subscribe cycle. Every path
-produced `ProbeLog` events, so every session counted is valid — no
-path is reported negative on an empty log.
+Notes: `ble` did observe a genuine partial signal (Apple-manufacturer
+advertisements in quantity, on both sessions), but with TLS and
+INFO/ASK absent after 3 attempts the Dart rule order yields
+`negativeConclusive` rather than `partialOnly`. For `hotspot`,
+`applePeerSeen` is credited only for the verified mDNS resolution
+of the responder service from the Mac over the hotspot subnet;
+sharingd itself never surfaced or connected to the device.
 
 ### Supplementary client-discovery evidence (not a fifth path)
 
-Two client-probe attempts (`Probe Discovered AirDrop`, 20 s
-timeout each) ran inside the same window and produced
-`CLIENT_INFO_FAILED` both times:
+Three client-probe attempts (`Probe Discovered AirDrop`, 20 s
+timeout each) ended in `CLIENT_INFO_FAILED`: twice the probe's own
+responder service was resolved first (at the device's
+infrastructure address, where the gateway-bound responder refuses),
+and once, with the responder stopped, discovery timed out with no
+`_airdrop._tcp` service resolved over infrastructure Wi-Fi. The
+third attempt ran with the Mac on the hotspot and again resolved
+only the probe's own service. These results are not attributed to
+any path verdict (the transport was not path-specific), but they
+bound the design space: the Mac's AirDrop service was never the
+service the client probe resolved.
 
-1. The probe resolved the probe's own responder service (same
-   device) at the device's infrastructure-Wi-Fi address and was
-   refused: the responder was bound to the hotspot gateway address
-   only, so the infrastructure address refused the connection.
-2. With the responder stopped, discovery timed out with no service
-   resolved: no `_airdrop._tcp` service (including the Mac's) was
-   resolvable over infrastructure Wi-Fi in 20 s.
+## UI driving and setup notes
 
-These results are not attributed to any of the four path verdicts
-above (the transport was infrastructure Wi-Fi, not a probe path),
-but they are recorded here because they bound what session 2
-should try: the Mac's AirDrop service was not reachable by mDNS
-resolution over the shared LAN, and the responder must be bound
-compatibly with the interface the client resolves.
+Buttons were driven over `adb` from device screenshots (button
+positions located by pixel-band and label-row analysis and
+cross-checked against viewed screenshots; every tap verified by
+its resulting `ProbeLog` event). The phone was unlocked with a
+non-secure keyguard dismissal (no credential entered). One probe
+change was made mid-session-2 and committed separately
+(`fix(probe): log local-only hotspot passphrase in started event`):
+framework dumps mask the ephemeral hotspot passphrase, and the
+reservation-owning app is the only reader that can supply it for
+the Mac-side join; the underlying session-1 evidence is unaffected.
 
-## UI driving method
-
-Buttons were driven over `adb`. `uiautomator dump` exposed no
-Flutter semantics text for this app, so tap coordinates were
-derived from device screenshots (button bands located by pixel
-analysis and cross-checked against viewed screenshots) and every
-tap was verified by the resulting `ProbeLog` event before
-proceeding. No blind taps were counted as attempts.
+Unproven hypotheses for why sharingd never listed the responder
+(recorded for follow-up design, not counted as evidence): sharingd
+device listing may require successful AWDL/BLE-validated identity
+exchange beyond mDNS + our BLE advertisement; our advertisement's
+status/category fields may not pass sharingd validation; or the
+responder's certificate/`/Info` identity may be rejected before
+listing. The loopback evidence (Mac-side mDNS resolution of the
+responder over the hotspot subnet, gateway ping) shows the
+hotspot bearer itself worked.
 
 ## Overall conclusion
 
-**Stop at this report.** No path satisfies
-`applePeerSeen && tlsEstablished && infoOrAskExchanged`, so there
-is no `passProvisionalMac` path; and no path reached 3 attempts, so
-no `negativeConclusive` verdict exists either. Attempt budget
-remaining (max 3 attempts/path within max 2 sessions): `ble` 1
-scan attempt, `p2p` 2, `aware` 2, `hotspot` 2 — all within session
-2 only. Suggested session-2 priorities: (a) join the Mac to the
-test device's local-only hotspot, verify gateway `ping` as the
-separate negative control, restart the responder, and retry the
-hotspot responder attempt (a Finder AirDrop send from the Mac may
-be the manual trigger a TLS/`/Info`/`Ask` exchange needs);
-(b) retry Aware publish/subscribe; (c) complete the remaining P2P
-discovery attempts.
+**Stop — Gate 0 not passed.** All four paths exhausted their
+3-attempt budget within the 2-session limit and ended
+`negativeConclusive`: no path produced the
+peer + TLS + INFO/ASK exchange a `passProvisionalMac` verdict
+requires, and the one strong partial signal (BLE Apple
+advertisements) has no demonstrated path from advertisement to a
+Mac AirDrop session in this probe design. Continuing within
+Gate 0's rules would require new attempts that no longer exist;
+any further work is a new design decision, not a Gate 0 retry.
 
 ## License notes
 
