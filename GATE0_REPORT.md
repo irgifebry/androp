@@ -6,16 +6,42 @@ Gate 0 was executed in two sessions on 2026-12-13 against the
 owner's Mac (AirDrop discoverable as "Everyone for 10 minutes",
 re-verified before every counted attempt) using the Android test
 device over USB. **No path reached
-`peer && TLS && INFO-or-ASK exchanged`. With the full attempt
-budget spent (3 per path), every path's final verdict is
-`negativeConclusive`: the Gate 0 conclusion is stop — this probe
-design does not pass the gate.**
+`peer && TLS && INFO-or-ASK exchanged`, so Gate 0 is not passed
+and the conclusion is stop-at-report.** Final tiers under the
+valid-attempt definition below: `ble` and `hotspot` are
+`partialOnly` (a peer signal but no TLS/INFO exchange), while
+`p2p` and `aware` are `negativeConclusive` (full valid-attempt
+budget spent, no signal). The 2-session budget is exhausted, so
+the `ble`/`hotspot` tiers are limited by the session bound: valid
+attempt budget remains for those paths (one more valid BLE scan,
+two more valid hotspot attempts) but no session remains in which
+to spend it — the full attempt budget was **not** spent for
+`ble`/`hotspot`, and this report does not claim otherwise.
 
 Final verdicts were computed with the Dart `verdictFor` function
 (`lib/gate/gate_verdict.dart`) via a throwaway `flutter test`
 carrying the exact final `PathEvidence` values below (the test
 file was deleted after the run and is not committed). All paths
 use `Qualification.normalApk`.
+
+## Attempt definition (valid trials only)
+
+A valid attempt requires its preconditions met before the path is
+exercised: Bluetooth on for BLE; for a hotspot responder attempt,
+the Mac joined to the hotspot, a verified gateway ping, and the
+responder freshly started for that attempt (the runbook's ping
+rule in `tools/mac/README.md`). Trials run with preconditions
+unmet are invalid trials — recorded as evidence, never counted.
+Picker/UI observations without a fresh responder start are
+continuations of the current attempt, not new attempts. Under
+this definition, two earlier trials are excluded from the counts:
+
+- Session-1 BLE attempt 1 ran with the test device's Bluetooth
+  off (scanner/advertiser unavailable) — invalid, not counted.
+- Session-1 hotspot attempt 1 ran with the Mac never joined to
+  the hotspot and no gateway ping — invalid, not counted.
+- The session-2 Finder picker reopen, with no responder restart,
+  merges into hotspot attempt 2 as a continuation observation.
 
 ## Positive control
 
@@ -39,20 +65,22 @@ instance names beyond the probe's own code-defined names.
 
 ## Final per-path results
 
-| Path | Positive control | Attempts (total) | Key events | PathEvidence (peer / TLS / INFO-or-ASK / control / attempts) | verdictFor |
-|------|------------------|------------------|------------|---------------------------------------------------------------|------------|
-| `ble` | pass | 3 scan (+3 advertise) | Session 1 attempt 1 failed (`bluetooth_le_scanner_unavailable` / `bluetooth_le_advertiser_unavailable`) with the test device's Bluetooth off; attempts 2 and 3 (15 s scans, after enabling Bluetooth): `BLE_SCAN_STARTED`, 167 and 191× `BLE_APPLE_SEEN`, `BLE_SCAN_STOPPED`; advertise started/stopped each time after the first | true / false / false / true / 3 | `negativeConclusive` |
+| Path | Positive control | Valid attempts | Key events | PathEvidence (peer / TLS / INFO-or-ASK / control / attempts) | verdictFor |
+|------|------------------|----------------|------------|---------------------------------------------------------------|------------|
+| `ble` | pass | 2 | Valid scans (15 s each, Bluetooth on): `BLE_SCAN_STARTED`, 167 and 191× `BLE_APPLE_SEEN`, `BLE_SCAN_STOPPED`; BLE advertise started/stopped on the same attempts. (The Bluetooth-off trial is recorded as evidence of the precondition failure only.) | true / false / false / true / 2 | `partialOnly` |
 | `p2p` | pass | 3 | `P2P_PEERS` count 0 on all three discovery attempts (no peers seen, ever) | false / false / false / true / 3 | `negativeConclusive` |
 | `aware` | pass | 3 | `AWARE_PUBLISH_STARTED` on all three publish/subscribe cycles; session 1 also logged `WIFI_PATH_UNSUPPORTED` (`subscribe_session_terminated`, `publish_session_terminated` ×2) asynchronously; no `AWARE_PEER_SEEN` ever | false / false / false / true / 3 | `negativeConclusive` |
-| `hotspot` | pass | 3 | `HOTSPOT_STARTED` + `RESPONDER_STARTED` (gateway bind, port 8771) whenever set up. Attempt 2 (Mac joined to the hotspot; gateway `ping` verified; responder BLE advertisement also running): the Mac could resolve the probe's `_airdrop._tcp` responder service over the hotspot subnet, but Finder AirDrop (set to Everyone) never listed the probe device across ~3 minutes including a picker reopen (attempt 3), and no `RESPONDER_TLS_ESTABLISHED` / `RESPONDER_INFO` / `RESPONDER_ASK` ever arrived | true (mDNS service at least resolved from the Mac; never listed by sharingd, no connection) / false / false / true / 3 | `negativeConclusive` |
+| `hotspot` | pass | 1 | The single valid attempt: Mac joined to the hotspot (gateway `ping` verified), responder freshly started (`HOTSPOT_STARTED` + `RESPONDER_STARTED`, gateway bind, port 8771), BLE advertisement running, Finder AirDrop (Everyone) open for several minutes including a picker reopen (continuation, not a new attempt). The Mac's mDNS browse resolved the probe's `_airdrop._tcp` responder service over the hotspot subnet, but Finder/sharingd never listed the device and no `RESPONDER_TLS_ESTABLISHED` / `RESPONDER_INFO` / `RESPONDER_ASK` ever arrived | true / false / false / true / 1 | `partialOnly` |
 
-Notes: `ble` did observe a genuine partial signal (Apple-manufacturer
-advertisements in quantity, on both sessions), but with TLS and
-INFO/ASK absent after 3 attempts the Dart rule order yields
-`negativeConclusive` rather than `partialOnly`. For `hotspot`,
-`applePeerSeen` is credited only for the verified mDNS resolution
-of the responder service from the Mac over the hotspot subnet;
-sharingd itself never surfaced or connected to the device.
+Basis and limit for hotspot `applePeerSeen=true`: the Mac, while
+joined to the hotspot LAN, resolved the probe's own responder
+service by mDNS (a service-resolution sighting by an independent
+resolver on the same subnet). Limit: this is **not** a sharingd
+peer sighting — Finder never listed the device, sharingd never
+connected, and no TLS/INFO/ASK exchange occurred; the credit
+records only that the responder service was reachable and
+resolvable from the Mac, unlike a trial where the Mac was not
+even joined.
 
 ### Supplementary client-discovery evidence (not a fifth path)
 
@@ -75,11 +103,11 @@ positions located by pixel-band and label-row analysis and
 cross-checked against viewed screenshots; every tap verified by
 its resulting `ProbeLog` event). The phone was unlocked with a
 non-secure keyguard dismissal (no credential entered). One probe
-change was made mid-session-2 and committed separately
-(`fix(probe): log local-only hotspot passphrase in started event`):
-framework dumps mask the ephemeral hotspot passphrase, and the
-reservation-owning app is the only reader that can supply it for
-the Mac-side join; the underlying session-1 evidence is unaffected.
+change was made mid-session-2 to log the ephemeral hotspot
+passphrase for the Mac-side join (since superseded: the passphrase
+is now delivered transiently to the operator UI only and is never
+written to the persisted probe log — see
+`fix(probe): stop logging hotspot passphrase`).
 
 Unproven hypotheses for why sharingd never listed the responder
 (recorded for follow-up design, not counted as evidence): sharingd
@@ -93,15 +121,16 @@ hotspot bearer itself worked.
 
 ## Overall conclusion
 
-**Stop — Gate 0 not passed.** All four paths exhausted their
-3-attempt budget within the 2-session limit and ended
-`negativeConclusive`: no path produced the
+**Stop-at-report — Gate 0 not passed.** No path produced the
 peer + TLS + INFO/ASK exchange a `passProvisionalMac` verdict
-requires, and the one strong partial signal (BLE Apple
-advertisements) has no demonstrated path from advertisement to a
-Mac AirDrop session in this probe design. Continuing within
-Gate 0's rules would require new attempts that no longer exist;
-any further work is a new design decision, not a Gate 0 retry.
+requires. `p2p` and `aware` are conclusively negative within the
+valid-attempt budget. `ble` (Apple advertisements in quantity,
+both sessions) and `hotspot` (responder service resolvable from
+the joined Mac) reached only `partialOnly`: their valid-attempt
+budgets were not exhausted (1 and 2 valid attempts remain
+respectively), but the 2-session budget is exhausted, so their
+tiers cannot be raised within Gate 0 as scoped. Any continuation
+is a new design decision, not a Gate 0 retry.
 
 ## License notes
 
@@ -115,5 +144,7 @@ no Apple proprietary code was copied.
 ## Verification
 
 - `bash -n tools/mac/positive-control.sh tools/mac/capture-session.sh` — exit 0.
+- `flutter analyze` — no issues found.
 - `flutter test` — all tests passed (19).
 - `(cd android && ./gradlew :app:testDebugUnitTest)` — BUILD SUCCESSFUL.
+- `flutter build apk --debug` — built successfully.

@@ -90,6 +90,14 @@ never committed.
       responder attempt: before any responder attempt over the
       hotspot, verify `ping` reaches the gateway IP. If the ping
       fails, the attempt does not count as a responder attempt.
+      A valid attempt requires its preconditions met before the
+      path is exercised: Bluetooth on for BLE, and for a hotspot
+      responder attempt the Mac joined to the hotspot, a verified
+      gateway ping, and the responder freshly started for that
+      attempt. Trials run with preconditions unmet are invalid
+      trials — recorded as evidence, never counted as attempts —
+      and picker/UI observations without a fresh responder start
+      are continuations of the current attempt, not new attempts.
       `Stop Responder` / `Stop local-only hotspot` when done.
       The ephemeral hotspot passphrase is never written to the
       persisted probe log: `HOTSPOT_STARTED` carries only `ssid`,
