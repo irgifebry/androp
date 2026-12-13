@@ -16,8 +16,9 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Local-only hotspot probe (`WifiManager.startLocalOnlyHotspot`).
  *
- * [start] emits `HOTSPOT_STARTED` with exactly the fields `ssid`,
- * `gatewayIp`, and `interfaces`, and invokes [start]'s `onStarted`
+ * [start] emits `HOTSPOT_STARTED` with the fields `ssid`,
+ * `passphrase`, `gatewayIp`, and `interfaces`, and invokes
+ * [start]'s `onStarted`
  * callback with the same map. `gatewayIp` is the IPv4 address of the
  * hotspot interface (derived in the `onStarted` reservation callback
  * from the interface addresses) so a later responder can bind to it.
@@ -181,6 +182,20 @@ class HotspotProbe(
         } catch (e: Exception) {
             ""
         }
+        // The reservation-owning app can read its own ephemeral
+        // passphrase; framework dumps mask it, and the Mac side
+        // needs it to join the hotspot. Best-effort like the SSID.
+        val passphrase = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                reservation.softApConfiguration?.passphrase
+                    ?: reservation.wifiConfiguration?.preSharedKey?.trim('"')
+                    ?: ""
+            } else {
+                reservation.wifiConfiguration?.preSharedKey?.trim('"') ?: ""
+            }
+        } catch (e: Exception) {
+            ""
+        }
 
         val interfaceNames = mutableListOf<String>()
         val candidates = mutableListOf<AddressCandidate>()
@@ -216,6 +231,7 @@ class HotspotProbe(
 
         return mapOf(
             "ssid" to ssid,
+            "passphrase" to passphrase,
             "gatewayIp" to pickGatewayIp(candidates),
             "interfaces" to interfaceNames.joinToString(","),
         )
