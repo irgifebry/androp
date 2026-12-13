@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Positive control for the Androp Gate 0 probe.
+#
+# Exit 0 only when all of the following hold:
+#   1. awdl0 reports "status: active";
+#   2. an mDNS browse for _airdrop._tcp sees at least one service
+#      within 10 seconds;
+#   3. the sharingd unified log is readable.
+#
+# Prints exactly POSITIVE_CONTROL_OK on success, or
+# POSITIVE_CONTROL_FAILED:<cause> (exit 1) on failure. Service names
+# and host details are never printed.
+
+set -u
+
+fail() {
+    printf 'POSITIVE_CONTROL_FAILED:%s\n' "$1"
+    exit 1
+}
+
+# 1. awdl0 must exist and be active.
+if ! ifconfig awdl0 >/dev/null 2>&1; then
+    fail awdl0_missing
+fi
+if ! ifconfig awdl0 2>/dev/null | grep -q 'status: active'; then
+    fail awdl0_not_active
+fi
+
+# 2. Browse _airdrop._tcp for 10 seconds and count "Add" records.
+# dns-sd block-buffers stdout when it is not a terminal, which would
+# lose the browse output when the process is killed; force line
+# buffering with stdbuf when available.
+browse_file="$(mktemp)"
+trap 'rm -f "$browse_file"' EXIT
+
+if command -v stdbuf >/dev/null 2>&1; then
+    stdbuf -oL -eL dns-sd -B _airdrop._tcp local. >"$browse_file" 2>/dev/null &
+else
+    dns-sd -B _airdrop._tcp local. >"$browse_file" 2>/dev/null &
+fi
+browse_pid=$!
+
+sleep 10
+kill "$browse_pid" 2>/dev/null || true
+wait "$browse_pid" 2>/dev/null || true
+
+add_count="$(grep -c ' Add ' "$browse_file" 2>/dev/null || true)"
+case "$add_count" in
+    ''|*[!0-9]*) add_count=0 ;;
+esac
+if [ "$add_count" -lt 1 ]; then
+    fail no_airdrop_service_seen
+fi
+
+# 3. The sharingd log must be readable. Use the absolute path so a
+# shell builtin named "log" (for example in zsh) cannot shadow it.
+log_bin="/usr/bin/log"
+if [ ! -x "$log_bin" ]; then
+    log_bin="$(command -v log || true)"
+fi
+if [ -z "$log_bin" ]; then
+    fail sharingd_log_unavailable
+fi
+if ! "$log_bin" show --last 1m --predicate 'process == "sharingd"' --info >/dev/null 2>&1; then
+    fail sharingd_log_unreadable
+fi
+
+printf 'POSITIVE_CONTROL_OK\n'
+exit 0
