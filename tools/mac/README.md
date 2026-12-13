@@ -50,10 +50,16 @@ never committed.
    ```
 
    The control passes only when `awdl0` reports `status: active`,
-   an mDNS browse for `_airdrop._tcp` sees at least one service
-   within 10 seconds, and the `sharingd` log is readable. No path
-   attempt made without a passing positive control is evidence of
-   anything except an inconclusive session.
+   the AirDrop discoverable mode reads `Everyone`
+   (`defaults read com.apple.sharingd DiscoverableMode` — a read
+   only; the script never changes AirDrop settings), and the
+   `sharingd` log is readable. A 10-second `_airdrop._tcp` browse
+   is kept inside the script only as a non-gating diagnostic: a
+   Mac does not reliably list its own AirDrop service to a
+   same-host `dns-sd` browse, so self-browse must never fail the
+   control. No path attempt made without a passing positive
+   control is evidence of anything except an inconclusive
+   session.
 
 4. **Start the session capture** in a separate terminal, pointed
    at a local evidence directory outside the repository (or in a
