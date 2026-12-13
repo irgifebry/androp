@@ -74,10 +74,11 @@ instance names beyond the probe's own code-defined names.
 
 Basis and limit for hotspot `applePeerSeen=true`: the Mac, while
 joined to the hotspot LAN, resolved the probe's own responder
-service by mDNS (a service-resolution sighting by an independent
-resolver on the same subnet). Limit: this is **not** a sharingd
-peer sighting — Finder never listed the device, sharingd never
-connected, and no TLS/INFO/ASK exchange occurred; the credit
+service by mDNS (a generic Apple-device mDNS service-resolution
+sighting by an independent resolver on the same subnet). Limit:
+this is **not** a sharingd peer sighting — Finder never listed
+the device, sharingd never connected, and no TLS/INFO/ASK
+exchange occurred; the credit
 records only that the responder service was reachable and
 resolvable from the Mac, unlike a trial where the Mac was not
 even joined.

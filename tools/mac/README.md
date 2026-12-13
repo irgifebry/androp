@@ -154,8 +154,10 @@ Evidence mapping used for the paths:
   `P2P_PEERS` / `AWARE_PEER_SEEN` for `p2p` / `aware`
   (`WIFI_PATH_UNSUPPORTED` alone is not a peer sighting);
   `RESPONDER_TLS_ESTABLISHED` remote peer or a resolved
-  `_airdrop._tcp` service for `hotspot`; for the client probe, a
-  resolved service counts as the peer sighting.
+  `_airdrop._tcp` service for `hotspot` — that resolution is a
+  generic Apple-device mDNS resolution of the probe's own service
+  from the Mac, not a `sharingd` peer sighting; for the client
+  probe, a resolved service counts as the peer sighting.
 - `tlsEstablished`: `RESPONDER_TLS_ESTABLISHED` for `hotspot`;
   a completed TLS handshake in the client probe (a
   `CLIENT_INFO_OK`, or a `CLIENT_INFO_FAILED` that still carries
